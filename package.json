@@ -1,0 +1,37 @@
+{
+  "name": "arcade-api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Hono + MongoDB backend for The Arcade's multiplayer Battleship.",
+  "type": "module",
+  "main": "dist/index.js",
+  "scripts": {
+    "dev": "tsx watch --env-file-if-exists=.env src/index.ts",
+    "dev:memory": "tsx scripts/dev-with-memory-db.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "check": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "engines": {
+    "node": ">=22.17"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "@hono/zod-validator": "^0.9.1",
+    "@zixial3/arcade-core": "^1.2.0",
+    "bcrypt": "^6.0.0",
+    "hono": "^4.13.23",
+    "mongodb": "^7.9.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/bcrypt": "^6.0.0",
+    "@types/node": "^26.6.11",
+    "mongodb-memory-server": "^11.4.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

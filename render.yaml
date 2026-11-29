@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: arcade-api
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: '24'
+      - key: DB_NAME
+        value: arcade
+      # Set in the Render dashboard; never committed.
+      - key: MONGODB_URI
+        sync: false
