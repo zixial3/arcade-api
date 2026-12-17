@@ -14,3 +14,6 @@ services:
       # Set in the Render dashboard; never committed.
       - key: MONGODB_URI
         sync: false
+      # Signs socket tickets. Render generates a random value once.
+      - key: TICKET_SECRET
+        generateValue: true

@@ -6,6 +6,9 @@ import type { AppEnv, Deps } from './env.js';
 import { ApiError } from './errors.js';
 import { authRoutes } from './routes/auth.js';
 import { gameRoutes } from './routes/games.js';
+import { roomRoutes } from './routes/rooms.js';
+import { scoreRoutes } from './routes/scores.js';
+import { ticketRoutes } from './routes/tickets.js';
 import { userRoutes } from './routes/users.js';
 
 export function createApp(deps: Deps) {
@@ -19,6 +22,9 @@ export function createApp(deps: Deps) {
 
   app.route('/api/auth', authRoutes(deps));
   app.route('/api/games', gameRoutes(deps));
+  app.route('/api/rooms', roomRoutes(deps));
+  app.route('/api/socket-tickets', ticketRoutes(deps));
+  app.route('/api/high-scores', scoreRoutes(deps));
   app.route('/api/users', userRoutes(deps));
 
   app.notFound((c) => c.json({ error: `No route for ${c.req.method} ${c.req.path}.` }, 404));

@@ -10,7 +10,7 @@
     "dev:memory": "tsx scripts/dev-with-memory-db.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
-    "check": "tsc -p tsconfig.json --noEmit",
+    "check": "tsc -p tsconfig.check.json",
     "test": "vitest run"
   },
   "engines": {
@@ -20,15 +20,17 @@
   "dependencies": {
     "@hono/node-server": "^2.1.11",
     "@hono/zod-validator": "^0.9.1",
-    "@zixial3/arcade-core": "^1.2.0",
+    "@zixial3/arcade-core": "^1.3.0",
     "bcrypt": "^6.0.0",
     "hono": "^4.13.23",
     "mongodb": "^7.9.1",
+    "ws": "^8.23.3",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/bcrypt": "^6.0.0",
     "@types/node": "^26.6.11",
+    "@types/ws": "^8.18.2",
     "mongodb-memory-server": "^11.4.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",

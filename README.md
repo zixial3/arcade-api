@@ -1,8 +1,8 @@
 # arcade-api
 
-The backend for The Arcade's two-player **Battleship**. Built with [Hono](https://hono.dev) on Node, MongoDB and bcrypt; the game rules come from [`@zixial3/arcade-core`](https://www.npmjs.com/package/@zixial3/arcade-core).
+The backend for The Arcade: accounts, two-player **Battleship** over HTTP, and live **Liar's Dice** and **chat** over WebSocket. Built with [Hono](https://hono.dev) on Node, MongoDB, bcrypt and [`ws`](https://github.com/websockets/ws); the game rules and the socket protocol come from [`@zixial3/arcade-core`](https://www.npmjs.com/package/@zixial3/arcade-core). Everything is TypeScript in strict mode.
 
-The server is the source of truth: it places every ship, decides whose turn it is, judges hits and misses, and declares the winner. Only the SvelteKit server talks to this API; browsers never call it directly.
+The server is the source of truth for every game. Over HTTP, only the SvelteKit server talks to this API. Browsers connect directly to its WebSocket at `/ws`, after getting a short-lived ticket through the SvelteKit server.
 
 ## Running it
 
@@ -170,6 +170,84 @@ Fire at the opponent's board. `x` is the column, `y` the row, both `0`–`9`.
 
 The last shot that sinks the final ship sets `status: "finished"` and `winner` to the shooter's seat.
 
+### Liar's Dice rooms
+
+Live rooms are kept in memory by `RoomManager`; finished games are saved to the `diceGames` collection, so results survive a restart (games in progress do not).
+
+#### `GET /api/rooms`
+
+**200** `{ "rooms": [RoomSummary] }`: rooms still waiting for players. A summary lists the players and who is online, never any dice.
+
+#### `POST /api/rooms`
+
+Body `{}`. **201** `{ "room": RoomSummary }` with a six-character code, e.g. `k7mq2x`; the creator is the first player. **401** not logged in.
+
+#### `GET /api/rooms/:code`
+
+**200** `{ "room": RoomSummary }` · **400** malformed code · **404** no such room.
+
+#### `POST /api/rooms/:code/players`
+
+Take a seat. Body `{}`. **201** `{ "room": RoomSummary }` (joining twice is harmless) · **401** not logged in · **404** no such room · **409** the game has already started, or the room is full (6 players).
+
+### Socket tickets
+
+#### `POST /api/socket-tickets`
+
+**201** `{ "ticket": "...", "expiresIn": 30 }`. With a session, the ticket says who the user is (`role: "player"`); without one it's a spectator ticket. A ticket is HMAC-signed with `TICKET_SECRET`, expires after 30 seconds, and can be used once.
+
+### High scores
+
+#### `GET /api/high-scores`
+
+**200** `{ "scores": [{ "userId", "username", "hasAvatar", "wins", "liarsDice", "battleship" }] }`: the 20 players with the most wins. Names and avatars come from one batched query.
+
+## Real-time (WebSocket)
+
+Connect to `ws(s)://<host>/ws`. Every message, both ways, is JSON `{ "type": ..., "payload": ... }`. The types are `ClientMessage` and `ServerMessage` in arcade-core, and every incoming message is validated with a zod schema typed against them (`src/realtime/messages.ts`); anything else gets an `error`.
+
+### Client → server
+
+| type             | payload                               | what it does                                          |
+| ---------------- | ------------------------------------- | ----------------------------------------------------- |
+| `auth`           | `{ ticket }`                          | Must be first. A bad ticket closes the socket (4401). |
+| `room:join`      | `{ roomId }`                          | Watch a room; players are marked online.              |
+| `room:leave`     | `{ roomId }`                          | Leave the lobby, or forfeit a game in progress.       |
+| `game:start`     | `{ roomId }`                          | Any player, once 3+ players are connected.            |
+| `game:bid`       | `{ roomId, bid: { quantity, face } }` | Raise the bid on your turn (face 2–6).                |
+| `game:challenge` | `{ roomId }`                          | Call the last bid a lie on your turn.                 |
+| `chat:join`      | `{}`                                  | Receive the chat history and new messages.            |
+| `chat:send`      | `{ text }`                            | 1–300 characters; logged-in users only.               |
+
+### Server → client
+
+| type           | payload                       | when                                                                                |
+| -------------- | ----------------------------- | ----------------------------------------------------------------------------------- |
+| `auth:ok`      | `{ role, userId, username }`  | The ticket was accepted.                                                            |
+| `room:state`   | `RoomView`                    | On joining, and after every change in the room.                                     |
+| `chat:history` | `{ messages: ChatMessage[] }` | After `chat:join`: the latest 50 messages.                                          |
+| `chat:message` | `ChatMessage`                 | Someone sent a message.                                                             |
+| `error`        | `{ code, message }`           | A refused message (`unauthorized`, `bad_message`, `not_found`, `conflict`, `rule`). |
+
+### Hidden information
+
+`room:state` is built separately for each socket by `RoomManager.viewFor`: you get `you.dice` for yourself, and only `diceCount` for everyone else. Spectators get `you: null`. All dice appear only in `lastReveal`, after a challenge, when they are public anyway.
+
+### Rules (variant)
+
+Three to six players, five dice each, re-rolled every round. **Ones are wild**, so bids name a face from 2 to 6. A bid must name more dice, or the same number of a higher face. On a challenge, if at least that many dice match (ones included), the challenger loses a die; otherwise the bidder does. The loser opens the next round; a player with no dice is out; the last player with dice wins.
+
+### Presence, disconnects and reconnection
+
+- A socket's `close` event fires as soon as a tab closes, so the player shows as offline right away; a heartbeat ping every 15 seconds drops connections that vanish without closing.
+- A room can't start with fewer than 3 **connected** players; absent players are left out when it starts.
+- If the player whose turn it is disconnects, everyone sees a 30-second countdown. If they're back in time, play continues; otherwise they forfeit (lose their dice), the round restarts, and the game goes on. Players who are offline when it isn't their turn keep their dice until their turn comes. So the game never waits forever, and it ends when one player is left.
+- Reconnecting (with a new ticket) and sending `room:join` again returns the full state, including your own dice.
+
+### Simultaneous moves
+
+Node processes one message at a time, and every room action (`RoomManager`) runs synchronously from validation to the new state. Two moves that arrive together are therefore applied one after the other in arrival order: the second is checked against the state the first produced (e.g. "it's not your turn").
+
 ## Project layout
 
 ```
@@ -182,6 +260,12 @@ src/
   games/service.ts    game rules on top of arcade-core (create, join, fire)
   games/view.ts       what each viewer is allowed to see
   games/ai.ts         the AI opponent (hunt and target)
+  rooms/manager.ts    live Liar's Dice rooms: rules, presence, forfeits, per-viewer state
+  rooms/results.ts    saves finished games
+  realtime/hub.ts     the WebSocket server: auth, routing, broadcasts, heartbeat
+  realtime/tickets.ts signed, expiring, single-use socket tickets
+  realtime/chat.ts    chat history in MongoDB
   validation.ts       zod schemas for every body and parameter
-test/api.test.ts      end-to-end tests against an in-memory MongoDB
+test/api.test.ts      HTTP tests against an in-memory MongoDB
+test/realtime.test.ts WebSocket tests: rooms, hidden dice, reconnects, forfeits, chat
 ```

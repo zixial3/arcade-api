@@ -4,6 +4,11 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp, type App } from '../src/app.js';
 import { connect, type Database } from '../src/db.js';
+import type { ShotResult } from '../src/games/service.js';
+import type { GameView, toGameSummary } from '../src/games/view.js';
+import { TicketSigner } from '../src/realtime/tickets.js';
+import { RoomManager } from '../src/rooms/manager.js';
+import type { PublicUser } from '../src/users.js';
 
 let mongo: MongoMemoryServer;
 let client: MongoClient;
@@ -13,7 +18,13 @@ let app: App;
 beforeAll(async () => {
   mongo = await MongoMemoryServer.create();
   ({ client, db } = await connect(mongo.getUri(), 'arcade-test'));
-  app = createApp({ db, sessionDays: 7, random: createRng(2026) });
+  app = createApp({
+    db,
+    sessionDays: 7,
+    random: createRng(2026),
+    rooms: new RoomManager({ random: createRng(1), onFinished: () => {} }),
+    tickets: new TicketSigner('test-secret'),
+  });
 }, 180_000);
 
 afterAll(async () => {
@@ -21,8 +32,21 @@ afterAll(async () => {
   await mongo?.stop();
 });
 
-/** Parsed response bodies; the tests check their shape. */
-type Json = any;
+type GameSummary = ReturnType<typeof toGameSummary>;
+
+/** Every field a response in these tests may carry. Each test checks the status first. */
+interface Body {
+  error: string;
+  issues: { field: string; message: string }[];
+  user: PublicUser;
+  token: string;
+  game: GameView;
+  open: GameSummary[];
+  mine: GameSummary[];
+  finished: GameSummary[];
+  shot: ShotResult;
+  aiShot: ShotResult | null;
+}
 
 async function call(
   method: string,
@@ -38,7 +62,7 @@ async function call(
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
   });
   const text = await res.text();
-  return { status: res.status, body: (text ? JSON.parse(text) : null) as Json };
+  return { status: res.status, body: (text ? JSON.parse(text) : null) as Body };
 }
 
 async function register(username: string) {
@@ -77,7 +101,7 @@ describe('auth', () => {
       body: { email: 'not-an-email', password: 'short', username: 'x' },
     });
     expect(invalid.status).toBe(400);
-    expect(invalid.body.issues.map((issue: Json) => issue.field).sort()).toEqual([
+    expect(invalid.body.issues.map((issue) => issue.field).sort()).toEqual([
       'email',
       'password',
       'username',
@@ -144,17 +168,17 @@ describe('games', () => {
     expect(res.status).toBe(201);
     gameId = res.body.game.id;
     expect(res.body.game.status).toBe('waiting');
-    expect(res.body.game.boards[0].ships).toHaveLength(5);
+    expect(res.body.game.boards[0]?.ships).toHaveLength(5);
   });
 
   it('lists the waiting game for other players', async () => {
     const forBob = await call('GET', '/api/games', { token: bob });
     expect(forBob.status).toBe(200);
-    expect(forBob.body.open.map((game: Json) => game.id)).toContain(gameId);
+    expect(forBob.body.open.map((game) => game.id)).toContain(gameId);
 
     const forAlice = await call('GET', '/api/games', { token: alice });
-    expect(forAlice.body.mine.map((game: Json) => game.id)).toContain(gameId);
-    expect(forAlice.body.open.map((game: Json) => game.id)).not.toContain(gameId);
+    expect(forAlice.body.mine.map((game) => game.id)).toContain(gameId);
+    expect(forAlice.body.open.map((game) => game.id)).not.toContain(gameId);
   });
 
   it('validates ids and reports missing games', async () => {
@@ -236,7 +260,7 @@ describe('games', () => {
         )
           misses.push({ x, y });
 
-    let last: Json;
+    let last: Awaited<ReturnType<typeof call>> | undefined;
     for (let guard = 0; guard < 200; guard++) {
       const game = await db.games.findOne({});
       if (game?.status === 'finished') break;
@@ -248,12 +272,13 @@ describe('games', () => {
       expect(last.status).toBe(201);
     }
 
+    if (!last) throw new Error('no shots were fired');
     expect(last.body.game.status).toBe('finished');
     expect(last.body.game.winner).toBe(0);
 
     const anonymous = await call('GET', `/api/games/${gameId}`);
     expect(anonymous.status).toBe(200);
-    expect(anonymous.body.game.boards[1].ships[0].cells.length).toBeGreaterThan(0);
+    expect(anonymous.body.game.boards[1]?.ships[0].cells.length).toBeGreaterThan(0);
 
     expect((await call('POST', shots, { body: misses[0], token: bob })).status).toBe(409);
   });
@@ -281,7 +306,7 @@ describe('games', () => {
     expect(shot.status).toBe(201);
     expect(shot.body.aiShot).toMatchObject({ square: expect.any(String) });
     expect(shot.body.game.turn).toBe(0);
-    expect(shot.body.game.boards[0].shots).toHaveLength(join.body.aiShot ? 2 : 1);
+    expect(shot.body.game.boards[0]?.shots).toHaveLength(join.body.aiShot ? 2 : 1);
   });
 
   it('answers unknown routes with JSON 404', async () => {

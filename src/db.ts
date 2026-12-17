@@ -51,10 +51,32 @@ export interface GameDoc {
   updatedAt: Date;
 }
 
+/** A finished Liar's Dice game. Live rooms stay in memory; only results are saved. */
+export interface DiceGameDoc {
+  _id: ObjectId;
+  roomId: string;
+  players: { userId: ObjectId; username: string }[];
+  winnerId: ObjectId;
+  rounds: number;
+  startedAt: Date;
+  finishedAt: Date;
+}
+
+export interface ChatMessageDoc {
+  _id: ObjectId;
+  userId: ObjectId;
+  username: string;
+  hasAvatar: boolean;
+  text: string;
+  sentAt: Date;
+}
+
 export interface Database {
   users: Collection<UserDoc>;
   sessions: Collection<SessionDoc>;
   games: Collection<GameDoc>;
+  diceGames: Collection<DiceGameDoc>;
+  chat: Collection<ChatMessageDoc>;
 }
 
 export function collections(db: Db): Database {
@@ -62,6 +84,8 @@ export function collections(db: Db): Database {
     users: db.collection<UserDoc>('users'),
     sessions: db.collection<SessionDoc>('sessions'),
     games: db.collection<GameDoc>('games'),
+    diceGames: db.collection<DiceGameDoc>('diceGames'),
+    chat: db.collection<ChatMessageDoc>('chatMessages'),
   };
 }
 
@@ -74,6 +98,8 @@ export async function ensureIndexes(db: Database): Promise<void> {
     db.sessions.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     db.games.createIndex({ status: 1, updatedAt: -1 }),
     db.games.createIndex({ 'players.userId': 1, updatedAt: -1 }),
+    db.diceGames.createIndex({ winnerId: 1 }),
+    db.chat.createIndex({ sentAt: -1 }),
   ]);
 }
 
